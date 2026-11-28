@@ -277,3 +277,96 @@ void main(){
     });
   }, { passive: true });
 })();
+
+
+/* ============ жидкое стекло: преломление на краях (Chrome / Edge) ============ */
+(() => {
+  const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+  if (!brands.some(b => /Chromium/i.test(b.brand))) return; // в других браузерах остаётся размытие без преломления
+  const root = document.documentElement;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", "0"); svg.setAttribute("height", "0");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.cssText = "position:absolute;pointer-events:none";
+  const defs = document.createElementNS(NS, "defs");
+  svg.appendChild(defs);
+  document.body.appendChild(svg);
+
+  const els = [...document.querySelectorAll(".glass")];
+  const sizes = new Map();
+  let uid = 0;
+
+  function build(el) {
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (w < 4 || h < 4) return;
+    const prev = sizes.get(el);
+    if (prev && prev.w === w && prev.h === h) return;
+
+    const s = 0.5;                                   // карта в половинном разрешении
+    const mw = Math.max(2, Math.round(w * s)), mh = Math.max(2, Math.round(h * s));
+    const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, Math.min(w, h) / 2);
+    const bezel = Math.min(26, Math.min(w, h) / 2 * 0.9);
+    const cv = document.createElement("canvas");
+    cv.width = mw; cv.height = mh;
+    const g = cv.getContext("2d");
+    const img = g.createImageData(mw, mh), d = img.data;
+    const cx = w / 2, cy = h / 2;
+    for (let y = 0; y < mh; y++) {
+      const Y = (y + 0.5) / s;
+      for (let x = 0; x < mw; x++) {
+        const X = (x + 0.5) / s;
+        const qx = Math.abs(X - cx) - (cx - r), qy = Math.abs(Y - cy) - (cy - r);
+        let sd, nx, ny;
+        if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); sd = l - r; nx = qx / l * Math.sign(X - cx); ny = qy / l * Math.sign(Y - cy); }
+        else if (qx > qy) { sd = qx - r; nx = Math.sign(X - cx); ny = 0; }
+        else { sd = qy - r; nx = 0; ny = Math.sign(Y - cy); }
+        const dIn = -sd;
+        let mag = 0;
+        if (dIn >= 0 && dIn < bezel) mag = Math.pow(1 - dIn / bezel, 2.2);
+        const i = (y * mw + x) * 4;
+        d[i] = 128 - nx * mag * 127;                 // сдвиг к центру — эффект выпуклой линзы
+        d[i + 1] = 128 - ny * mag * 127;
+        d[i + 2] = 128; d[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+
+    let rec = prev;
+    if (!rec) {
+      const id = "lg" + (uid++);
+      const f = document.createElementNS(NS, "filter");
+      f.setAttribute("id", id);
+      f.setAttribute("filterUnits", "userSpaceOnUse");
+      f.setAttribute("color-interpolation-filters", "sRGB");
+      const fi = document.createElementNS(NS, "feImage");
+      fi.setAttribute("preserveAspectRatio", "none");
+      fi.setAttribute("result", "m");
+      const fd = document.createElementNS(NS, "feDisplacementMap");
+      fd.setAttribute("in", "SourceGraphic"); fd.setAttribute("in2", "m");
+      fd.setAttribute("scale", "46");
+      fd.setAttribute("xChannelSelector", "R"); fd.setAttribute("yChannelSelector", "G");
+      f.append(fi, fd); defs.appendChild(f);
+      rec = { id, f, fi };
+      el.style.setProperty("--lg", "url(#" + id + ")");
+    }
+    for (const a of ["x", "y"]) { rec.f.setAttribute(a, "0"); rec.fi.setAttribute(a, "0"); }
+    rec.f.setAttribute("width", w); rec.f.setAttribute("height", h);
+    rec.fi.setAttribute("width", w); rec.fi.setAttribute("height", h);
+    rec.fi.setAttribute("href", cv.toDataURL());
+    rec.w = w; rec.h = h;
+    sizes.set(el, rec);
+  }
+
+  const refresh = () => { if (root.classList.contains("hq")) els.forEach(build); };
+  const hq = document.getElementById("hq");
+  if (hq) hq.addEventListener("change", () => { if (hq.checked) requestAnimationFrame(refresh); });
+  let t = 0;
+  addEventListener("resize", () => { clearTimeout(t); t = setTimeout(refresh, 150); });
+  if ("ResizeObserver" in window) {
+    const ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(refresh, 100); });
+    els.forEach(el => ro.observe(el));
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refresh);
+  refresh();
+})();
