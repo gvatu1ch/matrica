@@ -7,7 +7,7 @@
   <meta name="description" content="Студия интерактивной графики: живые фоны, сайты и инсталляции из простых точек.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;700;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@300;500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,9 +31,9 @@
 
   <main id="top">
     <section class="hero">
-      <h1>Свет<br>из точек</h1>
-      <p class="lead glass">Студия интерактивной графики. Делаем живые фоны, сайты и световые панели из самых простых пикселей.</p>
-      <div class="actions">
+      <h1 aria-label="Свет из точек" data-r><span class="l1">Свет</span><span class="l2">из точек</span></h1>
+      <p class="lead glass" data-r>Студия интерактивной графики. Делаем живые фоны, сайты и световые панели из самых простых пикселей.</p>
+      <div class="actions" data-r>
         <a class="btn glass tinted" href="https://discord.gg/rEr9pzk55s" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#dc"/></svg>Войти в Discord
         </a>
@@ -42,22 +42,22 @@
     </section>
 
     <section id="work" class="bento">
-      <h2 class="section-title glass">Что мы делаем</h2>
-      <article class="glass card big">
+      <h2 class="section-title glass" data-r>Что мы делаем</h2>
+      <article class="glass card big" data-r>
         <h3>Живые фоны для сайтов</h3>
         <p>Точечные поля, которые дышат и реагируют на курсор. Работают на Canvas и весят несколько килобайт.</p>
       </article>
-      <article class="glass card">
+      <article class="glass card" data-r>
         <h3>Генеративные постеры</h3>
         <p>Каждый тираж уникален: рисунок рождается из шума и не повторяется.</p>
       </article>
-      <article class="glass card">
+      <article class="glass card" data-r>
         <h3>Светодиодные панели</h3>
         <p>Переносим экранную графику на матрицы из настоящих ламп для витрин и сцены.</p>
       </article>
     </section>
 
-    <section id="tune" class="glass panel tune">
+    <section id="tune" class="glass panel tune" data-r>
       <div class="tune-text">
         <h2>Настройте фон под себя</h2>
         <p>Всё, что вы видите позади, считается в реальном времени. Меняйте цвет и размер точек — страница отвечает сразу.</p>
@@ -89,7 +89,7 @@
       </div>
     </section>
 
-    <section id="discord" class="glass panel discord">
+    <section id="discord" class="glass panel discord" data-r>
       <svg class="dc-big" viewBox="0 0 24 24" aria-hidden="true"><use href="#dc"/></svg>
       <h2>Заходите к нам в Discord</h2>
       <p>Показываем работы, делимся кодом фонов и отвечаем на вопросы.</p>
