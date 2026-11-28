@@ -2,74 +2,11 @@
   "use strict";
 
   const canvas = document.getElementById("bg");
-  const ctx = canvas.getContext("2d", { alpha: false });
   const root = document.documentElement;
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-
   const state = { color: "#ff2cf7", size: 12, speed: 1, threshold: 0.5 };
-
-  /* ---------- шум: таблица случайных значений, без хэшей на лету ---------- */
-  const N = 256, MASK = 255;
-  const tab = new Float32Array(N * N);
-  let seed = 1337;
-  for (let i = 0; i < tab.length; i++) {
-    seed = (seed + 0x6D2B79F5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    tab[i] = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  }
-  function vn(x, y) {
-    const xi = Math.floor(x), yi = Math.floor(y);
-    const xf = x - xi, yf = y - yi;
-    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-    const x0 = xi & MASK, y0 = (yi & MASK) * N, x1 = (xi + 1) & MASK, y1 = ((yi + 1) & MASK) * N;
-    const a = tab[y0 + x0], b = tab[y0 + x1], c = tab[y1 + x0], d = tab[y1 + x1];
-    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-  }
-
-  /* ---------- цвет и спрайты точек ---------- */
   let rgb = [255, 44, 247];
   const hexToRgb = hex => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-
-  const LEVELS = 6;
-  let dpr = 1, S = 0, R = 0, spBright, spHalo, spDim = [];
-
-  function makeSprite(radius, fill) {
-    const c = document.createElement("canvas");
-    c.width = c.height = S * dpr;
-    const g = c.getContext("2d");
-    g.scale(dpr, dpr);
-    g.fillStyle = fill;
-    g.beginPath();
-    g.arc(S / 2, S / 2, radius, 0, 6.2832);
-    g.fill();
-    return c;
-  }
-  function buildSprites() {
-    R = state.size * 0.42;
-    S = Math.ceil(R) * 2 + 2;
-    spBright = makeSprite(R, `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
-    spHalo = makeSprite(R, "#000");
-    spDim = [];
-    for (let l = 0; l < LEVELS; l++) {
-      const k = (l + 0.5) / LEVELS;
-      const a = 0.07 + (l / (LEVELS - 1)) * 0.38;
-      spDim.push(makeSprite(R * (0.55 + 0.4 * k), `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`));
-    }
-  }
-
-  /* ---------- холст ---------- */
-  let W = 0, H = 0;
-  function resize() {
-    dpr = devicePixelRatio >= 1.5 ? 2 : 1;
-    W = innerWidth; H = innerHeight;
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    buildSprites();
-    draw(performance.now(), true);
-  }
-  addEventListener("resize", resize);
 
   const mouse = { x: -9999, y: -9999, sx: -9999, sy: -9999, active: false };
   addEventListener("pointermove", e => {
@@ -78,97 +15,202 @@
   }, { passive: true });
   document.addEventListener("pointerleave", () => { mouse.active = false; });
 
-  /* ---------- отрисовка (30 кадров/с — глаз не отличает, а браузеру легче) ---------- */
   let time = 0, last = performance.now();
-  const FRAME = 1000 / 30;
-
-  function draw(now, force) {
+  const advance = now => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (!reduceMotion) time += dt * state.speed;
+    if (mouse.active) { mouse.sx += (mouse.x - mouse.sx) * 0.25; mouse.sy += (mouse.y - mouse.sy) * 0.25; }
+  };
 
-    if (mouse.active) {
-      mouse.sx += (mouse.x - mouse.sx) * 0.3;
-      mouse.sy += (mouse.y - mouse.sy) * 0.3;
-    }
+  /* =====================  WebGL: весь фон считает видеокарта  ===================== */
+  function createGL() {
+    const gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance" });
+    if (!gl) return null;
 
-    ctx.fillStyle = "#111";
-    ctx.fillRect(0, 0, W, H);
+    const VS = "attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }";
+    const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes; uniform float uStep; uniform float uSc; uniform float uTime; uniform float uThr;
+uniform vec3 uColor; uniform vec3 uMouse; uniform float uMR;
+float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p){
+  vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), u.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), u.x), u.y);
+}
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 cell = floor(p / uStep);
+  vec2 c = (cell + .5) * uStep;
+  vec2 n = (cell + .5) * uSc;
+  float t = uTime;
+  float v = vn(n + vec2(t * .20, t * .11)) * .62
+          + vn(n * 2.1 + vec2(-t * .28 + 7.3, t * .21 + 1.7)) * .28
+          + vn(n * 4.3 + vec2(t * .35 + 3.1, -t * .18 + 9.2)) * .10;
+  if (uMouse.z > .5) { vec2 dm = c - uMouse.xy; v += .16 * exp(-dot(dm, dm) / (uMR * uMR)); }
+  float R = uStep * .42;
+  float d = length(p - c);
+  vec3 bg = vec3(.0667);
+  vec3 col; float r;
+  if (v > uThr) { col = uColor; r = R; }
+  else if (v > uThr - .035) { col = vec3(0.); r = R; }
+  else {
+    float k = max(0., 1. - (uThr - v) / .28);
+    float l = min(5., floor(k * 6.));
+    col = mix(bg, uColor, .07 + l / 5. * .38);
+    r = R * (.55 + .4 * (l + .5) / 6.);
+  }
+  float cov = 1. - smoothstep(r - .75, r + .75, d);
+  gl_FragColor = vec4(mix(bg, col, cov), 1.);
+}`;
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null; };
+    const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
+    if (!vs || !fs) return null;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+    gl.useProgram(prog);
 
-    const step = state.size;
-    const cols = Math.ceil(W / step) + 1, rows = Math.ceil(H / step) + 1;
-    const sc = 0.0065 * step;               // шаг в единицах решётки шума
-    const thr = state.threshold;
-    const t = time;
-    const ox1 = t * 0.20, oy1 = t * 0.11, ox2 = -t * 0.28 + 7.3, oy2 = t * 0.21 + 1.7, ox3 = t * 0.35 + 3.1, oy3 = -t * 0.18 + 9.2;
-    const half = S / 2, off = step / 2;
-    const useMouse = mouse.active;
-    const mR2 = 170 * 170;
-    const lowEdge = thr - 0.035;
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "a");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    for (let j = 0; j < rows; j++) {
-      const py = j * step + off;
-      const fy = (j + 0.5) * sc / step * step; // (py * 0.0065)
-      const ny = (j + 0.5) * sc;
-      for (let i = 0; i < cols; i++) {
-        const px = i * step + off;
-        const nx = (i + 0.5) * sc;
-        let v = vn(nx + ox1, ny + oy1) * 0.62 + vn(nx * 2.1 + ox2, ny * 2.1 + oy2) * 0.28 + vn(nx * 4.3 + ox3, ny * 4.3 + oy3) * 0.10;
-        if (useMouse) {
-          const dx = px - mouse.sx, dy = py - mouse.sy;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < mR2 * 6) v += 0.16 * Math.exp(-d2 / mR2);
-        }
-        let sp;
-        if (v > thr) sp = spBright;
-        else if (v > lowEdge) sp = spHalo;
-        else {
-          const k = Math.max(0, 1 - (thr - v) / 0.28);
-          sp = spDim[Math.min(LEVELS - 1, (k * LEVELS) | 0)];
-        }
-        ctx.drawImage(sp, Math.round(px - half), Math.round(py - half), S, S);
+    const U = {};
+    ["uRes", "uStep", "uSc", "uTime", "uThr", "uColor", "uMouse", "uMR"].forEach(n => (U[n] = gl.getUniformLocation(prog, n)));
+    let dpr = 1;
+
+    return {
+      resize() {
+        dpr = Math.min(devicePixelRatio || 1, 1.5);
+        canvas.width = Math.round(innerWidth * dpr);
+        canvas.height = Math.round(innerHeight * dpr);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+      },
+      draw() {
+        gl.uniform2f(U.uRes, canvas.width, canvas.height);
+        gl.uniform1f(U.uStep, state.size * dpr);
+        gl.uniform1f(U.uSc, 0.0065 * state.size);
+        gl.uniform1f(U.uTime, time);
+        gl.uniform1f(U.uThr, state.threshold);
+        gl.uniform3f(U.uColor, rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
+        gl.uniform3f(U.uMouse, mouse.sx * dpr, mouse.sy * dpr, mouse.active ? 1 : 0);
+        gl.uniform1f(U.uMR, 170 * dpr);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
+    };
+  }
+
+  /* =====================  запасной вариант без WebGL (Canvas 2D)  ===================== */
+  function create2D() {
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const LEVELS = 6;
+    let dpr = 1, S = 0, R = 0, spBright, spHalo, spDim = [], W = 0, H = 0, lastDraw = 0;
+    const N = 256, MASK = 255, tab = new Float32Array(N * N);
+    let seed = 1337;
+    for (let i = 0; i < tab.length; i++) {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      tab[i] = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     }
+    const vn = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const x0 = xi & MASK, y0 = (yi & MASK) * N, x1 = (xi + 1) & MASK, y1 = ((yi + 1) & MASK) * N;
+      const a = tab[y0 + x0], b = tab[y0 + x1], c = tab[y1 + x0], d = tab[y1 + x1];
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+    const sprite = (radius, fill) => {
+      const c = document.createElement("canvas"); c.width = c.height = S * dpr;
+      const g = c.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = fill;
+      g.beginPath(); g.arc(S / 2, S / 2, radius, 0, 6.2832); g.fill(); return c;
+    };
+    const build = () => {
+      R = state.size * 0.42; S = Math.ceil(R) * 2 + 2;
+      spBright = sprite(R, `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`); spHalo = sprite(R, "#000"); spDim = [];
+      for (let l = 0; l < LEVELS; l++) spDim.push(sprite(R * (0.55 + 0.4 * (l + 0.5) / LEVELS), `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${0.07 + (l / (LEVELS - 1)) * 0.38})`));
+    };
+    return {
+      resize() {
+        dpr = devicePixelRatio >= 1.5 ? 2 : 1; W = innerWidth; H = innerHeight;
+        canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); build();
+      },
+      invalidate() { build(); },
+      draw(now) {
+        if (now - lastDraw < 32) return; lastDraw = now;
+        ctx.fillStyle = "#111"; ctx.fillRect(0, 0, W, H);
+        const step = state.size, cols = Math.ceil(W / step) + 1, rows = Math.ceil(H / step) + 1, sc = 0.0065 * step, thr = state.threshold, t = time;
+        const half = S / 2, off = step / 2;
+        for (let j = 0; j < rows; j++) {
+          const ny = (j + 0.5) * sc, py = j * step + off;
+          for (let i = 0; i < cols; i++) {
+            const nx = (i + 0.5) * sc, px = i * step + off;
+            let v = vn(nx + t * 0.2, ny + t * 0.11) * 0.62 + vn(nx * 2.1 - t * 0.28 + 7.3, ny * 2.1 + t * 0.21 + 1.7) * 0.28 + vn(nx * 4.3 + t * 0.35 + 3.1, ny * 4.3 - t * 0.18 + 9.2) * 0.1;
+            if (mouse.active) { const dx = px - mouse.sx, dy = py - mouse.sy; v += 0.16 * Math.exp(-(dx * dx + dy * dy) / 28900); }
+            const sp = v > thr ? spBright : v > thr - 0.035 ? spHalo : spDim[Math.min(LEVELS - 1, (Math.max(0, 1 - (thr - v) / 0.28) * LEVELS) | 0)];
+            ctx.drawImage(sp, Math.round(px - half), Math.round(py - half), S, S);
+          }
+        }
+      }
+    };
   }
 
-  function loop(now) {
-    requestAnimationFrame(loop);
-    if (document.hidden || now - last < FRAME - 2) return;
-    draw(now);
-  }
+  const r = createGL() || create2D();
+  const redraw = () => { if (reduceMotion) { advance(performance.now()); r.draw(performance.now()); } };
 
-  /* ---------- управление ---------- */
   function setColor(hex) {
     state.color = hex; rgb = hexToRgb(hex);
     root.style.setProperty("--accent", hex);
-    if (spBright) buildSprites();
+    if (r.invalidate) r.invalidate();
   }
   document.querySelectorAll(".sw").forEach(btn => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".sw").forEach(b => { b.classList.remove("active"); b.setAttribute("aria-checked", "false"); });
       btn.classList.add("active"); btn.setAttribute("aria-checked", "true");
-      setColor(btn.dataset.color);
-      if (reduceMotion) draw(performance.now(), true);
+      setColor(btn.dataset.color); redraw();
     });
   });
-  function bindRange(id, outId, apply, format, rebuild) {
+  function bindRange(id, outId, apply, format) {
     const input = document.getElementById(id), out = document.getElementById(outId);
-    const update = () => {
-      apply(parseFloat(input.value));
-      out.textContent = format(parseFloat(input.value));
-      if (rebuild && spBright) buildSprites();
-      if (reduceMotion && spBright) draw(performance.now(), true);
-    };
+    const update = () => { apply(parseFloat(input.value)); out.textContent = format(parseFloat(input.value)); if (r.invalidate) r.invalidate(); redraw(); };
     input.addEventListener("input", update);
-    update();
+    apply(parseFloat(input.value)); out.textContent = format(parseFloat(input.value));
   }
-  bindRange("size", "o-size", v => (state.size = v), v => v, true);
+  bindRange("size", "o-size", v => (state.size = v), v => v);
   bindRange("speed", "o-speed", v => (state.speed = v), v => v.toFixed(1));
   bindRange("fill", "o-fill", v => (state.threshold = 1 - v / 100), v => v);
 
+  // переключатель «реальное размытие стекла»
+  const hq = document.getElementById("hq");
+  if (hq) {
+    try { if (localStorage.getItem("hq") === "1") { hq.checked = true; root.classList.add("hq"); } } catch (e) {}
+    hq.addEventListener("change", () => {
+      root.classList.toggle("hq", hq.checked);
+      try { localStorage.setItem("hq", hq.checked ? "1" : "0"); } catch (e) {}
+    });
+  }
+
   setColor(state.color);
-  resize();
-  if (!reduceMotion) requestAnimationFrame(loop);
+  r.resize();
+  addEventListener("resize", () => { r.resize(); redraw(); });
+  advance(performance.now()); r.draw(performance.now());
+
+  if (!reduceMotion) {
+    const loop = now => {
+      requestAnimationFrame(loop);
+      if (document.hidden) { last = now; return; }
+      advance(now);
+      r.draw(now);
+    };
+    requestAnimationFrame(loop);
+  }
 })();
 
 /* ============ заголовок по буквам + реакция на курсор ============ */
